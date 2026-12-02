@@ -155,13 +155,13 @@
       return { lines, turn, title: scene.title, place: scene.place, time: scene.time };
     }
     if (stage === 'event') {
-      const place = turn === 1 ? '图书馆二楼 · 林栀发来消息' : undefined;
+      const place = turn === 1 ? '北馆二层 · 林栀发来消息' : undefined;
       return { lines: sceneLines(turn), turn, title: events[turn].title, place };
     }
     if (stage === 'feedback' || stage === 'ddl') {
       const entry = history.at(-1);
       const lines = dialogue.response(entry);
-      const place = turn === 2 ? { listen: '西门 · 唱片店', partner: '图书馆二楼', spark: '操场' }[entry.record] : undefined;
+      const place = turn === 2 ? { listen: '桃李园 · 紫荆操场', partner: '北馆二层 · 桃李园', spark: '紫荆操场' }[entry.record] : undefined;
       return { lines, turn: turn - 1, title: events[turn - 1].title, place, done: true };
     }
     if (stage === 'report') {
@@ -174,7 +174,7 @@
     const index = Math.min(state.line, lines.length - 1);
     const [speaker, line] = lines[index];
     const portrait = ['lin', 'chen', 'xu', 'zhou'].includes(speaker);
-    const backdrop = place ? [/图书馆/, /食堂/, /活动室/, /自习室/, /展板/, /寝室|宿舍/].findIndex(pattern => pattern.test(place)) : -1;
+    const backdrop = place ? [/图书馆|北馆/, /食堂|桃李园|紫荆操场/, /活动室|C 楼/, /自习室/, /展板/, /寝室|宿舍|公寓/].findIndex(pattern => pattern.test(place)) : -1;
     return `<section class="vn" data-scene="${backdrop === -1 ? turn : backdrop}" data-speaker="${speaker}">
       <div class="vn-landscape">
         <div class="vn-hud">

@@ -18,7 +18,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 
 ## 对话操作
 
-点击“继续对话”或按空格逐句阅读。每幕有四段带选择的日常铺垫，然后进入三选一的主事件。日常回应会留在手账、影响后面的台词；主事件结算行动、休息和成长数值。“手账”可查看本幕已读台词及日程。刷新后可从当前台词继续。旧存档可继续使用，已经玩过的幕不要求重读。
+点击“继续对话”或按空格逐句阅读。每幕有四到五段带选择的日常铺垫，然后进入三选一的主事件。日常回应会留在手账、影响后面的台词；主事件结算行动、休息和成长数值。“手账”可查看本幕已读台词及日程。刷新后可从当前台词继续。旧存档可继续使用，已经玩过的幕不要求重读。
 
 ## 大战 DDL
 
@@ -31,7 +31,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 | 文件 | 负责的内容 |
 | --- | --- |
 | `js/events.js` | 六回合时间、选项规则、数值和反馈旁白 |
-| `js/story.js` | 24 段有回应的日常事件及前情回响 |
+| `js/story.js` | 29 段有回应的日常事件及前情回响 |
 | `js/dialogue.js` | 角色、逐句台词、18 条选择分支及前情回响 |
 | `js/rules.js` | 时间和数值结算、DDL 快照、结局判定、版本化存档恢复 |
 | `js/endings.js` | 报告措辞、结局文案，以及按实际记录挑选代表经历 |
@@ -43,3 +43,13 @@ python3 -m http.server 8000 --bind 127.0.0.1
 | `tests/routes.cjs`、`tests/battle.cjs`、`tests/story.cjs` | 主线结算、战斗和剧情存档校验 |
 
 修改数值、选项或判定规则后，可以运行 `node tests/routes.cjs`。战斗调整后运行 `node tests/battle.cjs`。两组校验都直接调用浏览器使用的规则代码。
+
+## 清华校园细节参考
+
+本作的班级、课程、活动档期、角色和事件为虚构。场景使用清华公开资料中能核对的校园细节。
+
+- 男生节（11 月 12 日）是学生文化传统。本作的小礼物、写卡和合照是这个班自己的安排。见[清华大学图书馆的节日活动](https://lib.tsinghua.edu.cn/gk/qgzxfd/tshdd/ldjnds.htm)、[水工班级回顾](https://www.civil.tsinghua.edu.cn/he/info/1103/1766.htm)、[经65班的班级活动记录](https://www.sem.tsinghua.edu.cn/info/1022/3494.htm)。
+- 院系学生会生活权益工作可以收集日常问题、整理反馈和提案。见[日新书院的生权反馈记录](https://www.rxc.tsinghua.edu.cn/info/1033/1147.htm)、[建设管理系本科生学生会](https://www.civil.tsinghua.edu.cn/cm/xgyd/xszz/bksxsh.htm)。
+- 紫荆学生区的联合招新和 C 楼活动室预约来自[清华新闻网的秋招报道](https://www.tsinghua.edu.cn/info/1660/121640.htm)、[紫荆书院手册的场地章节](https://zijingcollege.tsinghua.edu.cn/en/images/Student_Handbook.pdf#page=29)。游戏里的摄影小展是独立的虚构活动。
+- 第一节 8:00、网络学堂作业和荷塘雨课堂的参考资料是[秋季学期效率手册](https://learning.tsinghua.edu.cn/__local/F/B0/B2/7F06C69DEF1735C1C0C295375A2_0C0D75CC_37EA1EB.pdf#page=9)、[紫荆书院手册的学习平台章节](https://zijingcollege.tsinghua.edu.cn/images/Student_Handbook.pdf#page=29)。签到出现在故事里指定的那门课。
+- 北馆预约座位、桃李园夜宵和大礼堂放映分别参考[清华大学图书馆座位管理](https://seat.lib.tsinghua.edu.cn/home/web/f_second)、[校园生活手册餐饮章节](https://is.tsinghua.edu.cn/guojixueshengxuezhexiaoyuanshenghuoshoucezhongwenban.pdf#page=13)、[清华大礼堂场馆介绍](https://www.hall.tsinghua.edu.cn/column/cdzl_dlt)。
