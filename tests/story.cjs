@@ -2,8 +2,8 @@ const assert = require('node:assert/strict');
 const rules = require('../js/rules.js');
 const story = require('../js/story.js');
 
-assert.equal(story.chapters.flat().length, 29);
-assert.equal(new Set(story.chapters.flat().map(scene => scene.id)).size, 29);
+assert.equal(story.chapters.flat().length, 31);
+assert.equal(new Set(story.chapters.flat().map(scene => scene.id)).size, 31);
 
 for (const pick of [0, 1]) {
   let state = rules.make();
@@ -29,11 +29,11 @@ for (const pick of [0, 1]) {
     assert.equal(state.stage, 'event');
     state = rules.choose(state, pick);
   }
-  assert.equal(Object.keys(state.life).length, 29);
+  assert.equal(Object.keys(state.life).length, 31);
   assert(story.aftermath(state)[1].includes(pick === 0 ? '句号' : '三个版本'));
   assert.deepEqual(rules.restore(JSON.parse(JSON.stringify(state))), state);
 }
 const oldSave = { ...rules.make(), version: 3, stage: 'event', line: 2 };
 assert.deepEqual(rules.restore(oldSave), { ...rules.make(), stage: 'event', line: 2 });
 assert.throws(() => rules.restore({ ...rules.make(), stage: 'interlude', sceneIndex: 2 }));
-console.log('29 段日常事件的两种回应、逐句存档、跨幕进度和旧存档通过。');
+console.log('31 段日常事件的两种回应、逐句存档、跨幕进度和旧存档通过。');

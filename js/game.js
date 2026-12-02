@@ -3,6 +3,7 @@
   const rules = window.GameRules;
   const dialogue = window.GameDialogue;
   const story = window.WeekStory;
+  const planner = window.WeekPlanner;
   const endings = window.GameEndings;
   const art = window.GameArt;
   const battleView = window.DDLBattleView;
@@ -20,6 +21,7 @@
   let state = null;
   let manualMotion = false;
   let battleSession = null;
+  let stopPlanner;
   let toastTimer;
   let posterURL;
   let posterBlob;
@@ -77,6 +79,8 @@
   }
   function clearView() {
     battleSession?.dispose();
+    stopPlanner?.();
+    stopPlanner = undefined;
     battleSession = null;
     if (posterURL) URL.revokeObjectURL(posterURL);
     posterURL = null;
@@ -103,6 +107,7 @@
       <li>六个时段各有 2 小时，每回合选一项行动。前面的日常片段会留下不同的对话和后续。未使用的时间自动休息，每小时恢复 1 点精力。时间无法留到下一回合。</li>
       <li>先结算行动精力，并限制在 0—10，再加休息恢复并再次限制在范围内。精力为 0 也能继续。上课、三餐和正常睡眠发生在回合之外。</li>
       <li>学业、实践、联结、自省各为 0—20，记下这局经历。报告结果和成长称号分别结算。</li>
+      <li>周五傍晚有三个各半小时的日程格。早点排答疑、按时到大礼堂，或者把时间留给工作和补觉。这 90 分钟单独安排，结果会进入报告和战斗。</li>
       <li>大战 DDL 中靠近纸团怪，用「专注击」，看到预警就移动。每 8 秒怪物变强。战斗结果记入手账。</li>
       <li>最后一回合以进入时的准备和精力计算报告进度。3 点及以上完整提交，2 点提交核心版，0 或 1 点保留草稿并发出说明。</li>
     </ul>`;
@@ -118,10 +123,15 @@
     const totals = rules.totals(state);
     const log = state.history.map((entry, index) =>
       `<li><small>${events[index].day} · ${timing(entry)}</small>${entry.note}</li>`).join('');
+    const scheduleReport = state.scheduleLocked ? planner.assess(state.life, state.schedule) : null;
     return `<div class="journal-panels">
         <section class="panel"><h2>本局成长</h2>${meters()}</section>
         <section class="panel"><h2>日程记录</h2><div class="hours">已安排 ${totals.action + totals.rest}/12 小时 · 行动 ${totals.action} · 休息 ${totals.rest}</div>
         ${log ? `<ol class="log">${log}</ol>` : '<p class="hours">做出第一个选择后，记录会出现在这里。</p>'}
+        ${scheduleReport ? `<details><summary>周五傍晚日程</summary>
+          <ul class="rule-list">${state.schedule.map((id, i) => `<li>${planner.times[i]} · ${planner.cards[id].title}</li>`).join('')}</ul>
+          <p>${[...scheduleReport.moments, ...scheduleReport.missed].join('')}</p>
+        </details>` : ''}
         ${state.battle?.result ? `<p class="hours">大战 DDL · ${battleView.results[state.battle.result]}</p>` : ''}</section></div>`;
   }
   function timeline(turn, done) {
@@ -203,8 +213,8 @@
       return stageMarkup(beat, `<div class="vn-controls">${button('接着看', 'side-next', 'primary')}</div>`);
     }
     if (state.line < scene.lines.length - 1) return stageMarkup(beat, continueLine());
-    const options = scene.choices.map(([line], index) =>
-      `<button type="button" class="choice side-choice" data-side="${index}">${escape(line)}</button>`).join('');
+    const options = scene.choices.map(([line, , , stakes], index) =>
+      `<button type="button" class="choice side-choice" data-side="${index}">${escape(line)}${stakes ? `<small class="choice-risk">${escape(stakes)}</small>` : ''}</button>`).join('');
     return stageMarkup(beat, `<div class="choice-list" aria-label="选择你的回应">${options}</div>`);
   }
   function eventMarkup() {
@@ -214,7 +224,8 @@
     const e6 = turn === 5;
     const preparation = e6 && state.line >= 2 ? `<details class="inset prepare" ${atChoice ? '' : 'open'}>
       <summary>桌上的五条准备记录</summary><ol class="rule-list">${state.history.map(entry => `<li>${entry.note}</li>`).join('')}</ol>
-      <p>进入最后时段的精力是 ${state.stats[4]}/10。行动卡将参考提纲、核对笔记、协作和当前成长值。</p>
+      ${state.scheduleLocked ? `<p>傍晚排了：${state.schedule.map(id => planner.cards[id].title).join('、')}。</p>` : ''}
+      <p>进入最后时段的精力是 ${state.stats[4]}/10。行动卡将参考提纲、核对笔记、协作、傍晚排程和当前成长值。</p>
     </details>` : '';
     if (!atChoice) return stageMarkup(beat, preparation + continueLine());
     const options = events[turn].choices.map((choice, index) =>
@@ -241,8 +252,9 @@
     const beat = activeBeat();
     if (state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
     const entry = state.history.at(-1);
+    const next = state.history.length === 5 ? '排周五晚上的日程' : '进入下一幕';
     return stageMarkup(beat, `${feedback(entry, false)}${entry.record === 'priority' ? goalForm(false) : ''}
-      <div class="vn-controls">${button('进入下一幕', 'next', 'primary')}</div>`);
+      <div class="vn-controls">${button(next, 'next', 'primary')}</div>`);
   }
   function scoreList() {
     return `<ul class="score-list">${state.ddl.scores.map(([label, points]) =>
@@ -382,12 +394,21 @@
     if (view === 'title') {
       screen.innerHTML = titleMarkup();
     } else {
-      const markup = { intro: introMarkup, interlude: interludeMarkup, event: eventMarkup, feedback: feedbackMarkup, ddl: ddlMarkup, battle: () => battleView.markup(state.ddl), report: reportMarkup, poster: posterMarkup, reflection: reflectionMarkup };
+      const markup = { intro: introMarkup, interlude: interludeMarkup, planner: () => '<section id="planner" class="panel planner"></section>', event: eventMarkup, feedback: feedbackMarkup, ddl: ddlMarkup, battle: () => battleView.markup(state.ddl), report: reportMarkup, poster: posterMarkup, reflection: reflectionMarkup };
       screen.innerHTML = markup[state.stage]();
       if (state.stage === 'battle') {
         battleSession = battleView.mount(screen.querySelector('#battle'), state.ddl, () => state.battle, (battle, checkpoint) => {
           state.battle = battle;
           if (checkpoint) save();
+        });
+      }
+      if (state.stage === 'planner') {
+        stopPlanner = window.WeekPlannerView.mount(screen.querySelector('#planner'), () => state, (id, destination) => {
+          const schedule = planner.move(state.schedule, id, destination);
+          if (schedule !== state.schedule) { state.schedule = schedule; save(); }
+        }, () => {
+          const next = rules.lockSchedule(state);
+          if (next !== state) { state = next; save(); render(); }
         });
       }
       if (state.stage === 'poster') makePoster();
@@ -485,7 +506,7 @@
         if (state.stage === 'feedback' && state.history.length === 1) {
           state.originalGoal = state.goal.trim();
         }
-        show('interlude');
+        show(state.stage === 'feedback' && state.history.length === 5 ? 'planner' : 'interlude');
         break;
       case 'side-next': {
         const next = rules.nextScene(state);
