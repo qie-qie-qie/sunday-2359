@@ -1,0 +1,101 @@
+(function () {
+  const events = typeof module !== 'undefined' ? require('./events.js') : window.GameEvents;
+  const combat = typeof module !== 'undefined' ? require('./battle.js') : window.DDLBattle;
+  const version = 3;
+  const labels = ['学业', '实践', '联结', '自省', '精力'];
+  const endings = ['重新掌舵', '稳步深耕', '一起成事', '有来有往', '下一页待续'];
+  const reports = ['保留草稿', '核心版提交', '完整提交'];
+  const clamp = (number, max) => Math.min(max, Math.max(0, number));
+  const has = (state, record) => state.history.some(entry => entry.record === record);
+  const make = () => ({
+    version, stage: 'intro', stats: [0, 0, 0, 0, 6], history: [], goal: '', originalGoal: '',
+    ddl: null, outcome: null, reflection: '', line: 0, battle: null
+  });
+
+  function planDDL(state, index) {
+    const snapshot = { stats: [...state.stats], records: state.history.map(entry => entry.record) };
+    const [academic, practice, , reflection, energy] = snapshot.stats;
+    const includes = record => snapshot.records.includes(record);
+    const scores = [
+      ['方案基础进度', index === 2 ? 1 : 2],
+      ['已有报告提纲', Number(includes('outline'))],
+      ['已有核对笔记', Number(includes('check'))]
+    ];
+    if (index === 0) scores.push(['进入回合时学业 ≥ 4', Number(academic >= 4)]);
+    if (index === 1) {
+      scores.push(['有共同学习或分工交接记录', Number(includes('partner') || includes('split'))]);
+      scores.push(['进入回合时实践 ≥ 4', Number(practice >= 4)]);
+    }
+    if (index === 2) scores.push(['进入回合时自省 ≥ 5', Number(reflection >= 5)]);
+    scores.push(['进入回合时精力 ≤ 2', -1 * Number(energy <= 2) || 0]);
+    const progress = Math.max(0, scores.reduce((sum, [, points]) => sum + points, 0));
+    return { snapshot, scores, progress, report: progress >= 3 ? 2 : progress === 2 ? 1 : 0 };
+  }
+
+  function getEnding(state) {
+    const [academic, practice, connection, reflection] = state.stats;
+    if (has(state, 'resize') && reflection >= 6) return 0;
+    if (state.ddl.report === 2 && academic >= 6) return 1;
+    if (practice >= 5 && connection >= 3 && has(state, 'split')) return 2;
+    if (connection >= 5) return 3;
+    return 4;
+  }
+
+  function choose(state, index) {
+    if (state.stage !== 'event') return state;
+    const turn = state.history.length;
+    const choice = events[turn]?.choices[index];
+    if (!choice) return state;
+    const ddl = turn === 5 ? planDDL(state, index) : null;
+    const rest = 2 - choice.hours;
+    const afterAction = state.stats.map((value, i) => clamp(value + choice.delta[i], i === 4 ? 10 : 20));
+    const stats = [...afterAction];
+    stats[4] = clamp(stats[4] + rest, 10);
+    const entry = { ...choice, rest, before: state.stats, afterAction, after: stats };
+    const next = { ...state, stats, ddl, history: [...state.history, entry], stage: ddl ? 'ddl' : 'feedback', line: 0 };
+    if (ddl) next.outcome = getEnding(next);
+    return next;
+  }
+
+  function totals(state) {
+    return state.history.reduce((sum, entry) => ({
+      action: sum.action + entry.hours,
+      rest: sum.rest + entry.rest
+    }), { action: 0, rest: 0 });
+  }
+
+  function restore(data) {
+    if (!data || ![1, 2, version].includes(data.version) || !Array.isArray(data.history) || data.history.length > 6) {
+      throw new Error('unsupported save');
+    }
+    const count = data.history.length;
+    const allowed = count === 0 ? ['intro', 'event'] :
+      count === 6 ? ['ddl', 'battle', 'report', 'poster', 'reflection'] : ['event', 'feedback'];
+    if (!allowed.includes(data.stage) || typeof data.goal !== 'string' || typeof data.reflection !== 'string' || typeof data.originalGoal !== 'string') {
+      throw new Error('invalid save');
+    }
+    let replay = make();
+    for (const entry of data.history) {
+      const index = ['A', 'B', 'C'].indexOf(entry?.letter);
+      if (index < 0) throw new Error('invalid choice');
+      replay = choose({ ...replay, stage: 'event' }, index);
+    }
+    if (JSON.stringify(data.stats) !== JSON.stringify(replay.stats) || data.outcome !== replay.outcome ||
+        JSON.stringify(data.ddl) !== JSON.stringify(replay.ddl) ||
+        data.history.some((entry, index) => entry.record !== replay.history[index].record)) {
+      throw new Error('invalid settlement');
+    }
+    if (data.version >= 2 && (!Number.isInteger(data.line) || data.line < 0)) {
+      throw new Error('invalid dialogue position');
+    }
+    const battle = data.version === version && data.battle ? combat.restore(data.battle, replay.ddl) : null;
+    if ((data.stage === 'battle' && data.version !== version) ||
+        (battle && !['battle', 'report', 'poster', 'reflection'].includes(data.stage)) ||
+        (battle && data.stage !== 'battle' && !battle.result)) throw new Error('invalid battle stage');
+    return { ...replay, battle, stage: data.stage, line: data.version === 1 ? 0 : data.line, goal: data.goal.slice(0, 36), originalGoal: data.originalGoal.slice(0, 36), reflection: data.reflection.slice(0, 50) };
+  }
+
+  const rules = { version, labels, endings, reports, make, has, choose, planDDL, getEnding, totals, restore };
+  if (typeof module !== 'undefined') module.exports = rules;
+  else window.GameRules = rules;
+})();
