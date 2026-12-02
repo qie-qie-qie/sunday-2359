@@ -169,3 +169,11 @@ main { margin-block: clamp(22px, 4vw, 48px); }
   .vn .choice { font-size: .96rem; }
 }
 @media (pointer: coarse) { .vn-key { display: none; } }
+.vn .side-choice {
+  display: block;
+  padding-inline: 13px;
+  min-height: 46px;
+  font-weight: 620;
+  border-left: 3px solid #608b76;
+}
+.speaker-tao { background: #614e3e; }

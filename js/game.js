@@ -2,6 +2,7 @@
   const events = window.GameEvents;
   const rules = window.GameRules;
   const dialogue = window.GameDialogue;
+  const story = window.WeekStory;
   const endings = window.GameEndings;
   const art = window.GameArt;
   const battleView = window.DDLBattleView;
@@ -87,7 +88,7 @@
   }
   function show(stage) {
     battleSession?.pause();
-    state = { ...state, stage, line: 0 };
+    state = { ...state, stage, line: 0, sceneIndex: 0 };
     save();
     view = 'game';
     render();
@@ -99,7 +100,7 @@
   function ruleText() {
     return `<ul class="rule-list">
       <li>课程报告在周日 23:59 截止。你为它预留的最后时段是周五 21:59—23:59。</li>
-      <li>六个时段各有 2 小时，每回合选一项行动。未使用的时间自动休息，每小时恢复 1 点精力。时间无法留到下一回合。</li>
+      <li>六个时段各有 2 小时，每回合选一项行动。前面的日常片段会留下不同的对话和后续。未使用的时间自动休息，每小时恢复 1 点精力。时间无法留到下一回合。</li>
       <li>先结算行动精力，并限制在 0—10，再加休息恢复并再次限制在范围内。精力为 0 也能继续。上课、三餐和正常睡眠发生在回合之外。</li>
       <li>学业、实践、联结、自省各为 0—20，记下这局经历。报告结果和成长称号分别结算。</li>
       <li>大战 DDL 中靠近纸团怪，用「专注击」，看到预警就移动。每 8 秒怪物变强。战斗结果记入手账。</li>
@@ -130,7 +131,7 @@
   function goalForm(isRevision) {
     return `<div class="inset goal-form">
       ${isRevision ? `<p>你原先写下的是：${state.originalGoal ? '“' + escape(state.originalGoal) + '”' : '还没写下具体目标'}。</p>` : ''}
-      <label for="goal">本周最想保住的事 <small>（可选，最多 36 字，只影响结局文字）</small></label>
+      <label for="goal">本周最想保住的事 <small>（可选，最多 36 字，会出现在后面的对话里）</small></label>
       <input id="goal" data-input="goal" type="text" maxlength="36" value="${escape(state.goal)}" placeholder="写下一句，或从下面挑一句">
       <select data-input="goal-idea" aria-label="选择一个本周目标">
         <option value="">从例句中选择</option>${goalIdeas.map(idea => `<option>${idea}</option>`).join('')}
@@ -144,29 +145,44 @@
     const { stage, history } = state;
     const turn = history.length;
     if (stage === 'intro') return { lines: dialogue.intro, turn: 0, title: '序章 · 空白的六格' };
-    if (stage === 'event') return { lines: sceneLines(turn), turn, title: events[turn].title };
+    if (stage === 'interlude') {
+      const scene = rules.currentScene(state);
+      const lines = dialogue.resolve(scene.lines, state);
+      if (story.done(state, scene.id)) {
+        const [, speaker, reply] = scene.choices[state.life[scene.id]];
+        lines.push([speaker, reply]);
+      }
+      return { lines, turn, title: scene.title, place: scene.place, time: scene.time };
+    }
+    if (stage === 'event') {
+      const place = turn === 1 ? '图书馆二楼 · 林栀发来消息' : undefined;
+      return { lines: sceneLines(turn), turn, title: events[turn].title, place };
+    }
     if (stage === 'feedback' || stage === 'ddl') {
-      const lines = dialogue.response(history.at(-1));
-      return { lines, turn: turn - 1, title: events[turn - 1].title, done: true };
+      const entry = history.at(-1);
+      const lines = dialogue.response(entry);
+      const place = turn === 2 ? { listen: '西门 · 唱片店', partner: '图书馆二楼', spark: '操场' }[entry.record] : undefined;
+      return { lines, turn: turn - 1, title: events[turn - 1].title, place, done: true };
     }
     if (stage === 'report') {
       return { lines: dialogue.report(state, endings.reportDetail), turn: 5, title: '提交之后', done: true };
     }
     return null;
   }
-  function stageMarkup({ lines, turn, title, done = false }, body = '') {
+  function stageMarkup({ lines, turn, title, place, time, done = false }, body = '') {
     const event = events[turn];
     const index = Math.min(state.line, lines.length - 1);
     const [speaker, line] = lines[index];
     const portrait = ['lin', 'chen', 'xu', 'zhou'].includes(speaker);
-    return `<section class="vn" data-scene="${turn}" data-speaker="${speaker}">
+    const backdrop = place ? [/图书馆/, /食堂/, /活动室/, /自习室/, /展板/, /寝室|宿舍/].findIndex(pattern => pattern.test(place)) : -1;
+    return `<section class="vn" data-scene="${backdrop === -1 ? turn : backdrop}" data-speaker="${speaker}">
       <div class="vn-landscape">
         <div class="vn-hud">
-          <p class="vn-time">${state.stage === 'intro' ? '周一至周三' : event.day + ' · ' + event.time}</p>
+          <p class="vn-time">${time || (state.stage === 'intro' ? '周三中午' : event.day + ' · ' + event.time)}</p>
           <div class="vn-progress">${timeline(turn, done)}<span>${turn + 1} / 6</span></div>
         </div>
         ${portrait ? `<div class="vn-character portrait-${speaker}" aria-hidden="true"></div>` : ''}
-        <div class="vn-location"><span>${dialogue.places[turn]}</span><h1 tabindex="-1">${title}</h1></div>
+        <div class="vn-location"><span>${place || dialogue.places[turn]}</span><h1 tabindex="-1">${title}</h1></div>
       </div>
       <div class="vn-script">
         <article class="vn-line" aria-live="polite" aria-atomic="true">
@@ -179,6 +195,17 @@
   }
   function continueLine(label = '继续对话') {
     return `<div class="vn-controls">${button(label, 'line', 'primary')}<span class="vn-key" aria-hidden="true">空格也可继续</span></div>`;
+  }
+  function interludeMarkup() {
+    const beat = activeBeat();
+    const scene = rules.currentScene(state);
+    if (story.done(state, scene.id)) {
+      return stageMarkup(beat, `<div class="vn-controls">${button('接着看', 'side-next', 'primary')}</div>`);
+    }
+    if (state.line < scene.lines.length - 1) return stageMarkup(beat, continueLine());
+    const options = scene.choices.map(([line], index) =>
+      `<button type="button" class="choice side-choice" data-side="${index}">${escape(line)}</button>`).join('');
+    return stageMarkup(beat, `<div class="choice-list" aria-label="选择你的回应">${options}</div>`);
   }
   function eventMarkup() {
     const beat = activeBeat();
@@ -287,6 +314,8 @@
   function endingLines() {
     const content = endings.content(state);
     const paragraphs = [['narrator', content.story], ...content.reflection.map(line => ['you', line])];
+    const note = story.aftermath(state);
+    if (note) paragraphs.push(note);
     if (state.goal && rules.has(state, 'priority')) {
       paragraphs.push(['you', `这一周我想保住的是“${state.goal}”。下周还愿意为它留出哪一段？`]);
     }
@@ -314,7 +343,7 @@
     return `<section class="vn-cover">
       <div class="vn-cover-copy"><div class="kicker">校园视觉小说</div>
         <h1 tabindex="-1">周日 <span>23:59</span></h1>
-        <p>六段空闲时间，一份课程报告。<br>你想把这两个小时留给谁？</p>
+        <p>周三到周五，有人等你回消息，有人等你交报告。</p>
         <div class="actions">${button('开始新游戏', 'new', 'primary')}${state ? button('继续游戏', 'continue') : ''}</div>
       </div>
     </section>`;
@@ -322,19 +351,24 @@
   function introMarkup() {
     const beat = activeBeat();
     if (state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
-    return stageMarkup(beat, `<div class="inset"><p>每幕先阅读对话，再从三句回应中选择一句。选择和对话位置会自动保存。</p>
-      <p>每幕有两个小时。未排给行动的时间会用来休息。</p></div>
-      <div class="vn-controls">${button('翻开手账', 'next', 'primary')}</div>`);
+    return stageMarkup(beat, `<div class="inset"><p>点开对话，遇到要回话的时候，选一句你会说的。下次可以从这儿接着看。</p>
+      <p>每幕最后留给你两小时安排。空出来的时间就当休息。</p></div>
+      <div class="vn-controls">${button('去上课', 'next', 'primary')}</div>`);
   }
   function openJournal() {
     const beat = activeBeat();
     const seen = beat ? beat.lines.slice(0, state.line + 1) : [];
     if (beat && ['feedback', 'ddl'].includes(state.stage)) seen.unshift(...sceneLines(beat.turn));
     if (state.stage === 'reflection') seen.push(...endingLines().slice(0, state.line + 1));
+    const moments = story.chapters.flat().filter(scene => story.done(state, scene.id)).map(scene => {
+      const [selected] = scene.choices[state.life[scene.id]];
+      return `<li><strong>${scene.title}</strong><p>${escape(selected)}</p></li>`;
+    });
+    const sideLog = moments.length ? `<details><summary>之前说过的话（${moments.length}）</summary><ol class="transcript">${moments.join('')}</ol></details>` : '';
     const transcript = seen.length ? `<details open><summary>本幕已读对话</summary><ol class="transcript">
       ${seen.map(([speaker, line]) => `<li><strong>${dialogue.people[speaker]}</strong><p>${escape(line)}</p></li>`).join('')}
       </ol></details>` : '';
-    openDialog('本周手账', journalMarkup() + transcript + button('关闭', 'close', 'primary'));
+    openDialog('本周手账', journalMarkup() + transcript + sideLog + button('关闭', 'close', 'primary'));
   }
   function advanceLine() {
     state.line++;
@@ -348,7 +382,7 @@
     if (view === 'title') {
       screen.innerHTML = titleMarkup();
     } else {
-      const markup = { intro: introMarkup, event: eventMarkup, feedback: feedbackMarkup, ddl: ddlMarkup, battle: () => battleView.markup(state.ddl), report: reportMarkup, poster: posterMarkup, reflection: reflectionMarkup };
+      const markup = { intro: introMarkup, interlude: interludeMarkup, event: eventMarkup, feedback: feedbackMarkup, ddl: ddlMarkup, battle: () => battleView.markup(state.ddl), report: reportMarkup, poster: posterMarkup, reflection: reflectionMarkup };
       screen.innerHTML = markup[state.stage]();
       if (state.stage === 'battle') {
         battleSession = battleView.mount(screen.querySelector('#battle'), state.ddl, () => state.battle, (battle, checkpoint) => {
@@ -359,7 +393,7 @@
       if (state.stage === 'poster') makePoster();
     }
     if (advanceFocus) {
-      const next = screen.querySelector('[data-action="line"], [data-action="next"]');
+      const next = screen.querySelector('[data-action="line"], [data-action="next"], [data-action="side-next"]');
       (next || screen.querySelector('h1'))?.focus({ preventScroll: true });
       next?.scrollIntoView({ block: 'nearest' });
     } else {
@@ -425,6 +459,11 @@
   document.addEventListener('click', event => {
     const control = event.target.closest('button');
     if (!control) return;
+    if (control.dataset.side !== undefined && view === 'game') {
+      const next = rules.chooseLife(state, Number(control.dataset.side));
+      if (next !== state) { state = next; save(); render(true); }
+      return;
+    }
     if (control.dataset.choice !== undefined && view === 'game' && state.stage === 'event' && state.line >= dialogue.scenes[state.history.length].length - 1) {
       const next = rules.choose(state, Number(control.dataset.choice));
       if (next !== state) {
@@ -446,8 +485,13 @@
         if (state.stage === 'feedback' && state.history.length === 1) {
           state.originalGoal = state.goal.trim();
         }
-        show('event');
+        show('interlude');
         break;
+      case 'side-next': {
+        const next = rules.nextScene(state);
+        if (next !== state) { state = next; save(); render(true); }
+        break;
+      }
       case 'battle': show('battle'); break;
       case 'battle-fail': {
         if (!state.battle) break;
