@@ -179,26 +179,29 @@
     }
     return null;
   }
-  function stageMarkup({ lines, turn, title, place, time, done = false }, body = '') {
+  function isQuick() { return state.pace === 'short'; }
+
+  function stageMarkup({ lines, turn, title, place, time, done = false }, body = '', digest) {
     const event = events[turn];
     const index = Math.min(state.line, lines.length - 1);
-    const [speaker, line] = lines[index];
-    const portrait = ['lin', 'chen', 'xu', 'zhou'].includes(speaker);
+    const displayed = digest || [lines[index]];
+    const lastSpeaker = displayed.at(-1)[0];
+    const portrait = displayed.findLast(([speaker]) => ['lin', 'chen', 'xu', 'zhou'].includes(speaker))?.[0];
+    const script = displayed.map(([speaker, line]) => `<div class="vn-utterance">
+          ${digest && speaker === 'narrator' ? '' : `<span class="speaker speaker-${speaker}">${dialogue.people[speaker]}</span>`}
+          <p>${escape(line)}</p></div>`).join('');
     const backdrop = place ? [/图书馆|北馆/, /食堂|桃李园|紫荆操场/, /活动室|C 楼/, /自习室/, /展板/, /寝室|宿舍|公寓/].findIndex(pattern => pattern.test(place)) : -1;
-    return `<section class="vn" data-scene="${backdrop === -1 ? turn : backdrop}" data-speaker="${speaker}">
+    return `<section class="vn ${digest ? 'vn-compact' : ''}" data-scene="${backdrop === -1 ? turn : backdrop}" data-speaker="${lastSpeaker}">
       <div class="vn-landscape">
         <div class="vn-hud">
           <p class="vn-time">${time || (state.stage === 'intro' ? '周三中午' : event.day + ' · ' + event.time)}</p>
           <div class="vn-progress">${timeline(turn, done)}<span>${turn + 1} / 6</span></div>
         </div>
-        ${portrait ? `<div class="vn-character portrait-${speaker}" aria-hidden="true"></div>` : ''}
+        ${portrait ? `<div class="vn-character portrait-${portrait}" aria-hidden="true"></div>` : ''}
         <div class="vn-location"><span>${place || dialogue.places[turn]}</span><h1 tabindex="-1">${title}</h1></div>
       </div>
       <div class="vn-script">
-        <article class="vn-line" aria-live="polite" aria-atomic="true">
-          <span class="speaker speaker-${speaker}">${dialogue.people[speaker]}</span>
-          <p>${escape(line)}</p>
-        </article>
+        <article class="vn-line" aria-live="polite" aria-atomic="true">${script}</article>
         ${body}
       </div>
     </section>`;
@@ -210,19 +213,21 @@
     const beat = activeBeat();
     const scene = rules.currentScene(state);
     if (story.done(state, scene.id)) {
-      return stageMarkup(beat, `<div class="vn-controls">${button('接着看', 'side-next', 'primary')}</div>`);
+      return stageMarkup(beat, `<div class="vn-controls">${button('接着看', 'side-next', 'primary')}</div>`,
+        isQuick() ? beat.lines.slice(-1) : undefined);
     }
-    if (state.line < scene.lines.length - 1) return stageMarkup(beat, continueLine());
+    if (!isQuick() && state.line < scene.lines.length - 1) return stageMarkup(beat, continueLine());
     const options = scene.choices.map(([line, , , stakes], index) =>
       `<button type="button" class="choice side-choice" data-side="${index}">${escape(line)}${stakes ? `<small class="choice-risk">${escape(stakes)}</small>` : ''}</button>`).join('');
-    return stageMarkup(beat, `<div class="choice-list" aria-label="选择你的回应">${options}</div>`);
+    return stageMarkup(beat, `<div class="choice-list" aria-label="选择你的回应">${options}</div>`,
+      isQuick() ? beat.lines : undefined);
   }
   function eventMarkup() {
     const beat = activeBeat();
     const { turn, lines } = beat;
-    const atChoice = state.line >= lines.length - 1;
+    const atChoice = isQuick() || state.line >= lines.length - 1;
     const e6 = turn === 5;
-    const preparation = e6 && state.line >= 2 ? `<details class="inset prepare" ${atChoice ? '' : 'open'}>
+    const preparation = e6 && (isQuick() || state.line >= 2) ? `<details class="inset prepare" ${atChoice ? '' : 'open'}>
       <summary>桌上的五条准备记录</summary><ol class="rule-list">${state.history.map(entry => `<li>${entry.note}</li>`).join('')}</ol>
       ${state.scheduleLocked ? `<p>傍晚排了：${state.schedule.map(id => planner.cards[id].title).join('、')}。</p>` : ''}
       <p>进入最后时段的精力是 ${state.stats[4]}/10。行动卡将参考提纲、核对笔记、协作、傍晚排程和当前成长值。</p>
@@ -233,7 +238,8 @@
     return stageMarkup(beat, `${preparation}
       ${turn === 4 && rules.has(state, 'priority') ? goalForm(true) : ''}
       <div class="choice-list" aria-label="选择你的回应">${options}</div>
-      <p class="vn-hint">本回合 2 小时，余下时间自动休息。当前精力 ${state.stats[4]}/10。</p>`);
+      <p class="vn-hint">本回合 2 小时，余下时间自动休息。当前精力 ${state.stats[4]}/10。</p>`,
+      isQuick() ? lines.filter((_, index) => index !== 2) : undefined);
   }
   function feedback(entry, includeStory = true) {
     const gains = Array.from({ length: 5 }, (_, index) => {
@@ -250,11 +256,12 @@
   }
   function feedbackMarkup() {
     const beat = activeBeat();
-    if (state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
+    if (!isQuick() && state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
     const entry = state.history.at(-1);
     const next = state.history.length === 5 ? '排周五晚上的日程' : '进入下一幕';
-    return stageMarkup(beat, `${feedback(entry, false)}${entry.record === 'priority' ? goalForm(false) : ''}
-      <div class="vn-controls">${button(next, 'next', 'primary')}</div>`);
+    const details = feedback(entry, false);
+    return stageMarkup(beat, `${isQuick() ? '<details><summary>成长与日程记录</summary>' + details + '</details>' : details}${entry.record === 'priority' ? goalForm(false) : ''}
+      <div class="vn-controls">${button(next, 'next', 'primary')}</div>`, isQuick() ? beat.lines.slice(1) : undefined);
   }
   function scoreList() {
     return `<ul class="score-list">${state.ddl.scores.map(([label, points]) =>
@@ -262,19 +269,20 @@
   }
   function ddlMarkup() {
     const beat = activeBeat();
-    if (state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
-    return stageMarkup(beat, `<div class="vn-controls">${button('进入大战 DDL', 'battle', 'primary')}</div>`);
+    if (!isQuick() && state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
+    return stageMarkup(beat, `<div class="vn-controls">${button('进入大战 DDL', 'battle', 'primary')}</div>`,
+      isQuick() ? beat.lines.slice(1) : undefined);
   }
   function reportMarkup() {
     const beat = activeBeat();
-    if (state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
+    if (!isQuick() && state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
     const entry = state.history.at(-1);
     const totals = rules.totals(state);
     return stageMarkup(beat, `<div class="inset"><strong>${rules.reports[state.ddl.report]} · 最终进度 ${state.ddl.progress} 点</strong>
       <p>行动 ${totals.action} 小时 · 自由休息 ${totals.rest} 小时</p>
       ${state.battle?.result ? `<p>大战 DDL · ${battleView.results[state.battle.result]}</p>` : ''}</div>
       <details><summary>回看行动卡与最后时段</summary>${scoreList()}${feedback(entry)}</details>
-      <div class="vn-controls">${button('查看结局海报', 'poster', 'primary')}</div>`);
+      <div class="vn-controls">${button('查看结局海报', 'poster', 'primary')}</div>`, isQuick() ? beat.lines : undefined);
   }
   function posterMarkup() {
     const content = endings.content(state);
@@ -289,6 +297,7 @@
         <p><strong>报告结果 · ${rules.reports[state.ddl.report]}</strong><br>${endings.reportDetail[state.ddl.report]}</p>
         <div class="actions">${button('查看结语', 'reflection', 'primary')}
           <a class="download" id="download" download="周日2359-${content.title}.png" hidden>下载 PNG 海报</a>
+          ${button('重排周五傍晚', 'replay-friday')}
           ${button('复制游戏链接', 'copy')}<button type="button" class="btn" data-action="share" hidden>系统分享</button>
         </div>
         <p class="hours" id="poster-status" role="status">正在生成 PNG 海报…</p>
@@ -362,14 +371,14 @@
   }
   function introMarkup() {
     const beat = activeBeat();
-    if (state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
-    return stageMarkup(beat, `<div class="inset"><p>点开对话，遇到要回话的时候，选一句你会说的。下次可以从这儿接着看。</p>
-      <p>每幕最后留给你两小时安排。空出来的时间就当休息。</p></div>
-      <div class="vn-controls">${button('去上课', 'next', 'primary')}</div>`);
+    return stageMarkup(beat, `<div class="pace-choice">
+      <div>${button('开始重点剧情', 'start-short', 'primary')}<small>18 段日常，铺垫和选项一起看</small></div>
+      <div>${button('开始完整剧情', 'start-full')}<small>31 段日常，逐句看完整故事</small></div>
+    </div><p class="vn-hint">两种模式都有六个主事件、周五排程和 DDL 战斗。</p>`, beat.lines);
   }
   function openJournal() {
     const beat = activeBeat();
-    const seen = beat ? beat.lines.slice(0, state.line + 1) : [];
+    const seen = beat ? (isQuick() || state.stage === 'intro' ? [...beat.lines] : beat.lines.slice(0, state.line + 1)) : [];
     if (beat && ['feedback', 'ddl'].includes(state.stage)) seen.unshift(...sceneLines(beat.turn));
     if (state.stage === 'reflection') seen.push(...endingLines().slice(0, state.line + 1));
     const moments = story.chapters.flat().filter(scene => story.done(state, scene.id)).map(scene => {
@@ -485,7 +494,7 @@
       if (next !== state) { state = next; save(); render(true); }
       return;
     }
-    if (control.dataset.choice !== undefined && view === 'game' && state.stage === 'event' && state.line >= dialogue.scenes[state.history.length].length - 1) {
+    if (control.dataset.choice !== undefined && view === 'game' && state.stage === 'event' && (isQuick() || state.line >= dialogue.scenes[state.history.length].length - 1)) {
       const next = rules.choose(state, Number(control.dataset.choice));
       if (next !== state) {
         state = next;
@@ -502,6 +511,12 @@
         else openDialog('重新开始？', `<p>重新开始会清除本局进度和结局海报。</p><div class="actions">${button('取消', 'close')}${button('清除进度并开始', 'restart', 'danger')}</div>`);
         break;
       case 'restart': dialog.close(); start(); break;
+      case 'start-short':
+      case 'start-full':
+        if (state?.stage !== 'intro') break;
+        state.pace = control.dataset.action === 'start-short' ? 'short' : 'full';
+        show('interlude');
+        break;
       case 'next':
         if (state.stage === 'feedback' && state.history.length === 1) {
           state.originalGoal = state.goal.trim();
@@ -530,6 +545,15 @@
         show('report');
         break;
       case 'poster': show('poster'); break;
+      case 'replay-friday':
+        openDialog('回到周五傍晚？', `<p>你会保留排程之前的选择，从傍晚改排日程。当前的周五晚间进度和结局会被替换。</p>
+          <div class="actions">${button('取消', 'close')}${button('回到排程', 'confirm-friday', 'primary')}</div>`);
+        break;
+      case 'confirm-friday': {
+        const next = rules.replayFriday(state);
+        if (next !== state) { dialog.close(); state = next; save(); render(); }
+        break;
+      }
       case 'reflection': show('reflection'); break;
       case 'line': advanceLine(); break;
       case 'reveal': state.line = endingLines().length; save(); render(); break;
@@ -543,9 +567,20 @@
     }
   });
   document.addEventListener('keydown', event => {
-    if (event.repeat || event.key !== ' ' || dialog.open || event.target.closest?.('button, input, select, textarea, summary, a')) return;
-    const next = screen.querySelector('[data-action="line"]');
-    if (next) { event.preventDefault(); next.click(); }
+    if (event.repeat || view !== 'game' || event.altKey || event.ctrlKey || event.metaKey ||
+        document.querySelector('dialog[open]') ||
+        event.target.closest?.('input, select, textarea, summary, a, [contenteditable]')) return;
+    if (isQuick() && ['1', '2', '3'].includes(event.key)) {
+      const choices = screen.querySelectorAll('[data-side], [data-choice]');
+      const choice = choices[Number(event.key) - 1];
+      if (choice) { event.preventDefault(); choice.click(); }
+      return;
+    }
+    if (![' ', 'Enter'].includes(event.key) || event.target.closest?.('button')) return;
+    const target = screen.querySelector(isQuick()
+      ? '[data-action="line"], [data-action="side-next"], [data-action="next"], [data-action="battle"], [data-action="poster"]'
+      : '[data-action="line"]');
+    if (target) { event.preventDefault(); target.click(); }
   });
   document.addEventListener('input', event => {
     const input = event.target;

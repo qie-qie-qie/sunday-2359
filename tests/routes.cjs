@@ -68,7 +68,7 @@ assert(reports.every(count => count > 0));
 assert(zeroEnergyTurns > 0);
 const currentSave = rules.choose({ ...rules.make(), stage: 'event', line: 3 }, 1);
 const { line, ...legacySave } = currentSave;
-assert.deepEqual(rules.restore({ ...legacySave, version: 1 }), currentSave);
+assert.deepEqual(rules.restore({ ...legacySave, version: 1 }), { ...currentSave, pace: 'full' });
 assert.equal(rules.restore({ ...currentSave, line: 2 }).line, 2);
 assert.throws(() => rules.restore({ ...currentSave, line: -1 }));
 assert.throws(() => rules.restore({ ...rules.make(), version: -1 }));

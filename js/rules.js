@@ -3,7 +3,7 @@
   const combat = typeof module !== 'undefined' ? require('./battle.js') : window.DDLBattle;
   const story = typeof module !== 'undefined' ? require('./story.js') : window.WeekStory;
   const planner = typeof module !== 'undefined' ? require('./planner.js') : window.WeekPlanner;
-  const version = 5;
+  const version = 6;
   const labels = ['学业', '实践', '联结', '自省', '精力'];
   const endings = ['重新掌舵', '稳步深耕', '一起成事', '有来有往', '下一页待续'];
   const reports = ['保留草稿', '核心版提交', '完整提交'];
@@ -11,7 +11,7 @@
   const has = (state, record) => state.history.some(entry => entry.record === record);
   const make = () => ({
     version, stage: 'intro', stats: [0, 0, 0, 0, 6], history: [], goal: '', originalGoal: '',
-    ddl: null, outcome: null, reflection: '', line: 0, battle: null, life: {}, sceneIndex: 0, schedule: [null, null, null], scheduleLocked: false
+    ddl: null, outcome: null, reflection: '', line: 0, battle: null, life: {}, sceneIndex: 0, schedule: [null, null, null], scheduleLocked: false, pace: 'short'
   });
 
   function planDDL(state, index) {
@@ -60,13 +60,17 @@
     return next;
   }
 
+  function chapterAt(pace, turn) {
+    return (pace === 'short' ? story.focusedChapters : story.chapters)[turn];
+  }
+
   function currentScene(state) {
-    return state.stage === 'interlude' ? story.chapters[state.history.length]?.[state.sceneIndex] : undefined;
+    return state.stage === 'interlude' ? chapterAt(state.pace, state.history.length)?.[state.sceneIndex] : undefined;
   }
 
   function chooseLife(state, index) {
     const scene = currentScene(state);
-    if (!scene || state.line !== scene.lines.length - 1 || story.done(state, scene.id) || !scene.choices[index]) return state;
+    if (!scene || (state.pace !== 'short' && state.line !== scene.lines.length - 1) || story.done(state, scene.id) || !scene.choices[index]) return state;
     return { ...state, life: { ...state.life, [scene.id]: index }, line: scene.lines.length };
   }
 
@@ -74,7 +78,7 @@
     const scene = currentScene(state);
     if (!scene || !story.done(state, scene.id)) return state;
     const sceneIndex = state.sceneIndex + 1;
-    return sceneIndex < story.chapters[state.history.length].length
+    return sceneIndex < chapterAt(state.pace, state.history.length).length
       ? { ...state, sceneIndex, line: 0 }
       : { ...state, stage: 'event', sceneIndex: 0, line: 0 };
   }
@@ -91,6 +95,17 @@
     return { ...applySchedule(state), stage: 'interlude', sceneIndex: 0, line: 0 };
   }
 
+  function replayFriday(state) {
+    if (!['poster', 'reflection'].includes(state.stage) || state.history.length !== 6) return state;
+    const history = state.history.slice(0, 5);
+    const later = new Set(story.chapters[5].map(scene => scene.id));
+    const life = Object.fromEntries(Object.entries(state.life).filter(([id]) => !later.has(id)));
+    return {
+      ...state, stage: 'planner', history, life, stats: [...history.at(-1).after],
+      scheduleLocked: false, sceneIndex: 0, line: 0, ddl: null, battle: null, outcome: null, reflection: ''
+    };
+  }
+
   function totals(state) {
     return state.history.reduce((sum, entry) => ({
       action: sum.action + entry.hours,
@@ -99,28 +114,30 @@
   }
 
   function restore(data) {
-    if (!data || ![1, 2, 3, 4, version].includes(data.version) || !Array.isArray(data.history) || data.history.length > 6) {
+    if (!data || ![1, 2, 3, 4, 5, version].includes(data.version) || !Array.isArray(data.history) || data.history.length > 6) {
       throw new Error('unsupported save');
     }
     const count = data.history.length;
     const allowed = count === 0 ? ['intro', 'interlude', 'event'] :
       count === 6 ? ['ddl', 'battle', 'report', 'poster', 'reflection'] : ['interlude', 'event', 'feedback'];
-    if (count === 5 && data.version === version) allowed.push('planner');
+    if (count === 5 && data.version >= 5) allowed.push('planner');
     if (!allowed.includes(data.stage) || typeof data.goal !== 'string' || typeof data.reflection !== 'string' ||
         typeof data.originalGoal !== 'string' || data.version >= 2 && (!Number.isInteger(data.line) || data.line < 0)) {
       throw new Error('invalid save');
     }
-    let replay = make();
+    const pace = data.version === version ? data.pace : 'full';
+    if (!['short', 'full'].includes(pace)) throw new Error('invalid reading pace');
+    let replay = { ...make(), pace };
     let { life, sceneIndex, schedule, scheduleLocked } = replay;
     if (data.version >= 4) {
       ({ life, sceneIndex } = data);
       const visible = count + Number(['event', 'interlude'].includes(data.stage));
-      const ids = new Set(story.chapters.slice(0, visible).flat().map(scene => scene.id));
+      const ids = new Set((pace === 'short' ? story.focusedChapters : story.chapters).slice(0, visible).flat().map(scene => scene.id));
       if (!life || typeof life !== 'object' || Array.isArray(life) ||
           Object.entries(life).some(([id, index]) => !ids.has(id) || ![0, 1].includes(index)) ||
           !Number.isInteger(sceneIndex) || sceneIndex < 0) throw new Error('invalid story progress');
     }
-    if (data.version === version) {
+    if (data.version >= 5) {
       ({ schedule, scheduleLocked } = data);
       if (!planner.valid(schedule) || typeof scheduleLocked !== 'boolean' ||
           (scheduleLocked && (count < 5 || schedule.includes(null) || ['planner', 'feedback'].includes(data.stage))) ||
@@ -130,11 +147,11 @@
     }
     if (data.stage === 'interlude') {
       if (data.version === 4 && count === 2) sceneIndex++;
-      const chapter = story.chapters[count];
+      const chapter = chapterAt(pace, count);
       const scene = chapter?.[sceneIndex];
       if (data.version < 4 || !scene || data.line > scene.lines.length ||
           story.done({ life }, scene.id) !== (data.line === scene.lines.length) ||
-          chapter.some((entry, i) => (i < sceneIndex && entry.id !== 'early-class' && !Object.hasOwn(life, entry.id)) ||
+          chapter.some((entry, i) => (i < sceneIndex && (pace === 'short' || entry.id !== 'early-class') && !Object.hasOwn(life, entry.id)) ||
             (i > sceneIndex && Object.hasOwn(life, entry.id)))) throw new Error('invalid story scene');
     }
     replay = { ...replay, life, schedule };
@@ -157,7 +174,7 @@
       goal: data.goal.slice(0, 36), originalGoal: data.originalGoal.slice(0, 36), reflection: data.reflection.slice(0, 50) };
   }
 
-  const rules = { version, labels, endings, reports, make, has, choose, currentScene, chooseLife, nextScene, lockSchedule, planDDL, getEnding, totals, restore };
+  const rules = { version, labels, endings, reports, make, has, choose, currentScene, chooseLife, nextScene, lockSchedule, replayFriday, planDDL, getEnding, totals, restore };
   if (typeof module !== 'undefined') module.exports = rules;
   else window.GameRules = rules;
 })();

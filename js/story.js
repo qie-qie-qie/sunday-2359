@@ -255,13 +255,24 @@
     id, title, time, place, lines, choices
   })));
 
+  const focusedIds = [
+    ['wrong-room', 'receipt', 'club-first'],
+    ['homework', 'unsent', 'festival-draft'],
+    ['early-class', 'after-invite', 'late-laundry', 'festival-bag'],
+    ['formula', 'rights-note', 'homework-submit'],
+    ['spare-ticket', 'rights-reply'],
+    ['review-text', 'permission', 'one-bar']
+  ];
+  const focusedChapters = chapters.map((chapter, round) =>
+    chapter.filter(scene => focusedIds[round].includes(scene.id)));
+
   function aftermath(state) {
     if (!done(state, 'review-text')) return null;
     if (picked(state, 'review-text')) return ['lin', '你忙完了发个句号就行。电影的事留到明天，我先去洗漱。'];
     return ['lin', '我明天再跟你说。先预告一下，我把最后那段问了三个人，他们给了我三个版本。'];
   }
 
-  const story = { chapters, picked, done, aftermath };
+  const story = { chapters, focusedChapters, picked, done, aftermath };
   if (typeof module !== 'undefined') module.exports = story;
   else window.WeekStory = story;
 })();
