@@ -3,7 +3,7 @@
   const combat = typeof module !== 'undefined' ? require('./battle.js') : window.DDLBattle;
   const story = typeof module !== 'undefined' ? require('./story.js') : window.WeekStory;
   const planner = typeof module !== 'undefined' ? require('./planner.js') : window.WeekPlanner;
-  const version = 6;
+  const version = 7;
   const labels = ['学业', '实践', '联结', '自省', '精力'];
   const endings = ['重新掌舵', '稳步深耕', '一起成事', '有来有往', '下一页待续'];
   const reports = ['保留草稿', '核心版提交', '完整提交'];
@@ -11,7 +11,7 @@
   const has = (state, record) => state.history.some(entry => entry.record === record);
   const make = () => ({
     version, stage: 'intro', stats: [0, 0, 0, 0, 6], history: [], goal: '', originalGoal: '',
-    ddl: null, outcome: null, reflection: '', line: 0, battle: null, life: {}, sceneIndex: 0, schedule: [null, null, null], scheduleLocked: false, pace: 'short'
+    ddl: null, outcome: null, reflection: '', line: 0, battle: null, life: {}, sceneIndex: 0, schedule: [null, null, null], scheduleLocked: false, pace: 'short', timeFrom: 0
   });
 
   function planDDL(state, index) {
@@ -49,12 +49,16 @@
     const turn = state.history.length;
     const choice = events[turn]?.choices[index];
     if (!choice) return state;
-    const ddl = turn === 5 ? planDDL(state, index) : null;
+    const daily = dailyTime(state, turn);
+    const before = daily.recorded
+      ? state.stats.map((value, i) => clamp(value + daily.delta[i], i === 4 ? 10 : 20))
+      : state.stats;
+    const ddl = turn === 5 ? planDDL({ ...state, stats: before }, index) : null;
     const rest = 2 - choice.hours;
-    const afterAction = state.stats.map((value, i) => clamp(value + choice.delta[i], i === 4 ? 10 : 20));
+    const afterAction = before.map((value, i) => clamp(value + choice.delta[i], i === 4 ? 10 : 20));
     const stats = [...afterAction];
     stats[4] = clamp(stats[4] + rest, 10);
-    const entry = { ...choice, rest, before: state.stats, afterAction, after: stats };
+    const entry = { ...choice, rest, before, afterAction, after: stats };
     const next = { ...state, stats, ddl, history: [...state.history, entry], stage: ddl ? 'ddl' : 'feedback', line: 0 };
     if (ddl) next.outcome = getEnding(next);
     return next;
@@ -62,6 +66,28 @@
 
   function chapterAt(pace, turn) {
     return (pace === 'short' ? story.focusedChapters : story.chapters)[turn];
+  }
+
+  function dailyTime(state, turn = state.history.length) {
+    const scenes = chapterAt(state.pace, turn)?.filter(scene => scene.timing) || [];
+    const budget = scenes.reduce((sum, scene) => sum + Math.min(...scene.timing.minutes), state.pace === 'short' ? 7 : 10);
+    const delta = [0, 0, 0, 0, 0];
+    let spent = 0;
+    let recorded = 0;
+    if (turn >= state.timeFrom) {
+      for (const scene of scenes) {
+        const index = state.life[scene.id];
+        if (index === undefined) continue;
+        recorded++;
+        const { minutes, gain } = scene.timing;
+        spent += minutes[index];
+        if (minutes[index] > minutes[1 - index]) delta[gain]++;
+      }
+    }
+    const remaining = budget - spent;
+    const rest = !recorded ? 0 : remaining >= 5 ? 1 : remaining < 0 ? -Math.min(3, Math.ceil(-remaining / 6)) : 0;
+    delta[4] += rest;
+    return { budget, spent, remaining, rest, recorded, count: scenes.length, delta };
   }
 
   function currentScene(state) {
@@ -114,7 +140,7 @@
   }
 
   function restore(data) {
-    if (!data || ![1, 2, 3, 4, 5, version].includes(data.version) || !Array.isArray(data.history) || data.history.length > 6) {
+    if (!data || ![1, 2, 3, 4, 5, 6, version].includes(data.version) || !Array.isArray(data.history) || data.history.length > 6) {
       throw new Error('unsupported save');
     }
     const count = data.history.length;
@@ -125,9 +151,12 @@
         typeof data.originalGoal !== 'string' || data.version >= 2 && (!Number.isInteger(data.line) || data.line < 0)) {
       throw new Error('invalid save');
     }
-    const pace = data.version === version ? data.pace : 'full';
+    const pace = data.version >= 6 ? data.pace : 'full';
     if (!['short', 'full'].includes(pace)) throw new Error('invalid reading pace');
-    let replay = { ...make(), pace };
+    const timeFrom = data.version === version ? data.timeFrom
+      : count + Number(['interlude', 'event'].includes(data.stage));
+    if (!Number.isInteger(timeFrom) || timeFrom < 0 || timeFrom > 6) throw new Error('invalid timing history');
+    let replay = { ...make(), pace, timeFrom };
     let { life, sceneIndex, schedule, scheduleLocked } = replay;
     if (data.version >= 4) {
       ({ life, sceneIndex } = data);
@@ -174,7 +203,7 @@
       goal: data.goal.slice(0, 36), originalGoal: data.originalGoal.slice(0, 36), reflection: data.reflection.slice(0, 50) };
   }
 
-  const rules = { version, labels, endings, reports, make, has, choose, currentScene, chooseLife, nextScene, lockSchedule, replayFriday, planDDL, getEnding, totals, restore };
+  const rules = { version, labels, endings, reports, make, has, choose, currentScene, chooseLife, nextScene, dailyTime, lockSchedule, replayFriday, planDDL, getEnding, totals, restore };
   if (typeof module !== 'undefined') module.exports = rules;
   else window.GameRules = rules;
 })();

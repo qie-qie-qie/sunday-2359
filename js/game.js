@@ -104,7 +104,8 @@
   function ruleText() {
     return `<ul class="rule-list">
       <li>课程报告在周日 23:59 截止。你为它预留的最后时段是周五 21:59—23:59。</li>
-      <li>六个时段各有 2 小时，每回合选一项行动。前面的日常片段会留下不同的对话和后续。未使用的时间自动休息，每小时恢复 1 点精力。时间无法留到下一回合。</li>
+      <li>每幕有一点课间和路上的机动时间。花久一点能当场处理一件事；剩至少 5 分钟会补 1 点精力，超出则每 6 分钟扣 1 点精力（不足 6 分钟也算，最多扣 3 点）。</li>
+      <li>六个主时段各有 2 小时，每回合选一项行动。前面的日常片段会留下不同的对话和后续。未使用的时间自动休息，每小时恢复 1 点精力。时间无法留到下一回合。</li>
       <li>先结算行动精力，并限制在 0—10，再加休息恢复并再次限制在范围内。精力为 0 也能继续。上课、三餐和正常睡眠发生在回合之外。</li>
       <li>学业、实践、联结、自省各为 0—20，记下这局经历。报告结果和成长称号分别结算。</li>
       <li>周五傍晚有三个各半小时的日程格。早点排答疑、按时到大礼堂，或者把时间留给工作和补觉。这 90 分钟单独安排，结果会进入报告和战斗。</li>
@@ -209,36 +210,55 @@
   function continueLine(label = '继续对话') {
     return `<div class="vn-controls">${button(label, 'line', 'primary')}<span class="vn-key" aria-hidden="true">空格也可继续</span></div>`;
   }
+  function timeSummary(daily, final = false) {
+    const { spent, budget, remaining, rest, delta } = daily;
+    const balance = remaining < 0 ? `超出 ${-remaining} 分钟` : `还剩 ${remaining} 分钟`;
+    const effects = final ? delta.map((value, index) => value ? rules.labels[index] + ' ' + signed(value) : '').filter(Boolean) : [];
+    const context = final && rest > 0 ? '留出了喘口气的时间' : final && rest < 0 ? '从休息里挤出了时间' : '';
+    return `<div class="vn-time-budget ${remaining < 0 ? 'over-budget' : ''}">
+      <strong>机动时间 ${spent} / ${budget} 分钟</strong><span>${balance}</span>
+      ${effects.length ? `<small>${context ? context + ' · ' : ''}${effects.join(' · ')}</small>` : ''}</div>`;
+  }
   function interludeMarkup() {
     const beat = activeBeat();
     const scene = rules.currentScene(state);
+    const timeTracked = state.history.length >= state.timeFrom;
+    const ledger = timeTracked ? timeSummary(rules.dailyTime(state)) : '';
     if (story.done(state, scene.id)) {
-      return stageMarkup(beat, `<div class="vn-controls">${button('接着看', 'side-next', 'primary')}</div>`,
+      return stageMarkup(beat, `${ledger}<div class="vn-controls">${button('接着看', 'side-next', 'primary')}</div>`,
         isQuick() ? beat.lines.slice(-1) : undefined);
     }
     if (!isQuick() && state.line < scene.lines.length - 1) return stageMarkup(beat, continueLine());
-    const options = scene.choices.map(([line, , , stakes], index) =>
-      `<button type="button" class="choice side-choice" data-side="${index}">${escape(line)}${stakes ? `<small class="choice-risk">${escape(stakes)}</small>` : ''}</button>`).join('');
-    return stageMarkup(beat, `<div class="choice-list" aria-label="选择你的回应">${options}</div>`,
+    const options = scene.choices.map(([line, , , stakes], index) => {
+      let note = stakes;
+      if (timeTracked && scene.timing) {
+        const { minutes, gain } = scene.timing;
+        note = `占 ${minutes[index]} 分钟 · ${minutes[index] > minutes[1 - index] ? rules.labels[gain] + ' +1' : '给后面的事留时间'}`;
+      }
+      return `<button type="button" class="choice side-choice" data-side="${index}">${escape(line)}${note ? `<small class="choice-risk">${escape(note)}</small>` : ''}</button>`;
+    }).join('');
+    return stageMarkup(beat, `${ledger}<div class="choice-list" aria-label="选择你的回应">${options}</div>`,
       isQuick() ? beat.lines : undefined);
   }
   function eventMarkup() {
     const beat = activeBeat();
     const { turn, lines } = beat;
     const atChoice = isQuick() || state.line >= lines.length - 1;
+    const daily = rules.dailyTime(state);
+    const energy = Math.max(0, Math.min(10, state.stats[4] + daily.delta[4]));
     const e6 = turn === 5;
     const preparation = e6 && (isQuick() || state.line >= 2) ? `<details class="inset prepare" ${atChoice ? '' : 'open'}>
       <summary>桌上的五条准备记录</summary><ol class="rule-list">${state.history.map(entry => `<li>${entry.note}</li>`).join('')}</ol>
       ${state.scheduleLocked ? `<p>傍晚排了：${state.schedule.map(id => planner.cards[id].title).join('、')}。</p>` : ''}
-      <p>进入最后时段的精力是 ${state.stats[4]}/10。行动卡将参考提纲、核对笔记、协作、傍晚排程和当前成长值。</p>
+      <p>进入最后时段的精力是 ${energy}/10。行动卡将参考提纲、核对笔记、协作、傍晚排程和当前成长值。</p>
     </details>` : '';
     if (!atChoice) return stageMarkup(beat, preparation + continueLine());
     const options = events[turn].choices.map((choice, index) =>
       `<button type="button" class="choice" data-choice="${index}"><span class="letter">${choice.letter}</span><span>${dialogue.replies[choice.record][0]}</span><span class="hours">${choice.hours} 小时</span></button>`).join('');
-    return stageMarkup(beat, `${preparation}
+    return stageMarkup(beat, `${daily.recorded ? timeSummary(daily, true) : ''}${preparation}
       ${turn === 4 && rules.has(state, 'priority') ? goalForm(true) : ''}
       <div class="choice-list" aria-label="选择你的回应">${options}</div>
-      <p class="vn-hint">本回合 2 小时，余下时间自动休息。当前精力 ${state.stats[4]}/10。</p>`,
+      <p class="vn-hint">本回合 2 小时，余下时间自动休息。进入主时段时精力 ${energy}/10。</p>`,
       isQuick() ? lines.filter((_, index) => index !== 2) : undefined);
   }
   function feedback(entry, includeStory = true) {
@@ -259,7 +279,8 @@
     if (!isQuick() && state.line < beat.lines.length - 1) return stageMarkup(beat, continueLine());
     const entry = state.history.at(-1);
     const next = state.history.length === 5 ? '排周五晚上的日程' : '进入下一幕';
-    const details = feedback(entry, false);
+    const daily = rules.dailyTime(state, state.history.length - 1);
+    const details = (daily.recorded ? timeSummary(daily, true) : '') + feedback(entry, false);
     return stageMarkup(beat, `${isQuick() ? '<details><summary>成长与日程记录</summary>' + details + '</details>' : details}${entry.record === 'priority' ? goalForm(false) : ''}
       <div class="vn-controls">${button(next, 'next', 'primary')}</div>`, isQuick() ? beat.lines.slice(1) : undefined);
   }
@@ -374,18 +395,20 @@
     return stageMarkup(beat, `<div class="pace-choice">
       <div>${button('开始重点剧情', 'start-short', 'primary')}<small>18 段日常，铺垫和选项一起看</small></div>
       <div>${button('开始完整剧情', 'start-full')}<small>31 段日常，逐句看完整故事</small></div>
-    </div><p class="vn-hint">两种模式都有六个主事件、周五排程和 DDL 战斗。</p>`, beat.lines);
+    </div><p class="vn-hint">两种模式都有时间预算、六个主事件、周五排程和 DDL 战斗。</p>`, beat.lines);
   }
   function openJournal() {
     const beat = activeBeat();
     const seen = beat ? (isQuick() || state.stage === 'intro' ? [...beat.lines] : beat.lines.slice(0, state.line + 1)) : [];
     if (beat && ['feedback', 'ddl'].includes(state.stage)) seen.unshift(...sceneLines(beat.turn));
     if (state.stage === 'reflection') seen.push(...endingLines().slice(0, state.line + 1));
-    const moments = story.chapters.flat().filter(scene => story.done(state, scene.id)).map(scene => {
-      const [selected] = scene.choices[state.life[scene.id]];
-      return `<li><strong>${scene.title}</strong><p>${escape(selected)}</p></li>`;
-    });
-    const sideLog = moments.length ? `<details><summary>之前说过的话（${moments.length}）</summary><ol class="transcript">${moments.join('')}</ol></details>` : '';
+    const moments = story.chapters.flatMap((chapter, turn) => chapter.filter(scene => story.done(state, scene.id)).map(scene => {
+      const index = state.life[scene.id];
+      const [selected] = scene.choices[index];
+      const minutes = turn >= state.timeFrom ? scene.timing?.minutes[index] : undefined;
+      return `<li><strong>${scene.title}</strong>${minutes ? ` · ${minutes} 分钟` : ''}<p>${escape(selected)}</p></li>`;
+    }));
+    const sideLog = moments.length ? `<details><summary>日常选择（${moments.length}）</summary><ol class="transcript">${moments.join('')}</ol></details>` : '';
     const transcript = seen.length ? `<details open><summary>本幕已读对话</summary><ol class="transcript">
       ${seen.map(([speaker, line]) => `<li><strong>${dialogue.people[speaker]}</strong><p>${escape(line)}</p></li>`).join('')}
       </ol></details>` : '';

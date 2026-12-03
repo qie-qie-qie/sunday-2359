@@ -34,7 +34,7 @@ for (const pick of [0, 1]) {
   assert.deepEqual(rules.restore(JSON.parse(JSON.stringify(state))), state);
 }
 const oldSave = { ...rules.make(), version: 3, stage: 'event', line: 2 };
-assert.deepEqual(rules.restore(oldSave), { ...rules.make(), stage: 'event', line: 2, pace: 'full' });
+assert.deepEqual(rules.restore(oldSave), { ...rules.make(), stage: 'event', line: 2, pace: 'full', timeFrom: 1 });
 assert.throws(() => rules.restore({ ...rules.make(), stage: 'interlude', sceneIndex: 2 }));
 let focused = rules.make();
 for (const chapter of story.focusedChapters) {
